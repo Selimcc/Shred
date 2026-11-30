@@ -1,7 +1,7 @@
-// L'échauffement sur l'écran de séance : la liste des mouvements, à lancer en mode séance, à cocher ou à passer.
-// Une fois fait ou passé, il se replie en une ligne.
+// L'échauffement sur l'écran de séance : sa durée (rapide, normal, complet), la liste des mouvements, à lancer en
+// mode séance, à cocher ou à passer. Une fois fait ou passé, il se replie en une ligne.
 import { useState } from 'react';
-import { fmtDose, type Warmup } from '../../shared/warmup';
+import { fmtDose, LENGTH_NAMES, type Warmup, type WarmLength } from '../../shared/warmup';
 import { fmtKg } from '../lib/logic';
 import { setWarmup } from '../lib/workoutActions';
 import { Icon } from './Icon';
@@ -12,6 +12,8 @@ export function WarmupCard({
   warm,
   status,
   started,
+  options,
+  onLength,
   onLaunch,
 }: {
   today: string;
@@ -19,6 +21,9 @@ export function WarmupCard({
   status?: 'done' | 'skipped';
   /** Séance déjà commencée : l'échauffement se fait discret. */
   started: boolean;
+  /** Les durées au choix, avec leurs minutes pour la séance du jour. */
+  options: { length: WarmLength; min: number }[];
+  onLength: (length: WarmLength) => void;
   onLaunch: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -42,9 +47,7 @@ export function WarmupCard({
           <Icon name="warmup" size={20} />
         </span>
         <div className="grow" style={{ minWidth: 0 }}>
-          <div className="warmup-title">
-            {tr('Échauffement')}{' '}<span className="num muted">{tr('{min} min', { min: warm.min })}</span>
-          </div>
+          <div className="warmup-title">{tr('Échauffement')}</div>
           <div className="small muted">{warm.focus}</div>
         </div>
         {status !== 'skipped' && !open && (
@@ -57,6 +60,14 @@ export function WarmupCard({
             {tr('Replier')}
           </button>
         )}
+      </div>
+      <div className="seg warmup-length" role="group" aria-label={tr('Durée de l’échauffement')}>
+        {options.map((o) => (
+          <button key={o.length} type="button" className={o.length === warm.length ? 'on' : ''} aria-pressed={o.length === warm.length} onClick={() => onLength(o.length)}>
+            {LENGTH_NAMES[o.length]}
+            <span className="num">{tr('{min} min', { min: o.min })}</span>
+          </button>
+        ))}
       </div>
       <ol className="warmup-list">
         {warm.moves.map((m) => (

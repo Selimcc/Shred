@@ -129,7 +129,7 @@ export function today(d: UserData, args: { date?: unknown }, appUrl: string): To
     if (warm) {
       const ramp = warm.ramp ? `, puis séries d’approche pour ${warm.ramp.name.toLowerCase()} (${warm.ramp.sets.map((x) => `${nf(x.w, x.w % 1 ? 1 : 0)}×${x.r}`).join(', ')})` : '';
       const status = warmStatus === 'done' ? ' (fait)' : warmStatus === 'skipped' ? ' (passé)' : '';
-      lines.push(`Échauffement prévu, ${warm.min} min${status} : ${warm.moves.map((m) => `${m.name.toLowerCase()} ${fmtDose(m)}`).join(', ')}${ramp}.`);
+      lines.push(`Échauffement prévu (${{ quick: 'rapide', normal: 'normal', long: 'complet' }[warm.length]}), ${warm.min} min${status} : ${warm.moves.map((m) => `${m.name.toLowerCase()} ${fmtDose(m)}`).join(', ')}${ramp}.`);
     }
     for (const e of exercises) {
       const bits = [`- ${e.name} : ${e.plan}`];
@@ -159,7 +159,7 @@ export function today(d: UserData, args: { date?: unknown }, appUrl: string): To
       session: { name: session.name, focus: session.focus, type: session.type, duration: session.duration },
       mainDone: day.mainDone,
       progress,
-      warmup: warm ? { min: warm.min, focus: warm.focus, status: warmStatus, moves: warm.moves.length + (warm.ramp ? 1 : 0) } : null,
+      warmup: warm ? { length: warm.length, min: warm.min, focus: warm.focus, status: warmStatus, moves: warm.moves.length + (warm.ramp ? 1 : 0) } : null,
       exercises,
       streak: { days: flame.current, best: flame.best, tier: flame.tierInfo.name, colors: flame.tierInfo.colors },
       nutrition: nutrition ? { kcal: [eaten.kcal, s.settings.targets.kcal], protein: [eaten.protein, s.settings.targets.protein] } : null,

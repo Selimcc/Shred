@@ -1,4 +1,4 @@
-// Échauffements : choisis d'après la séance (muscles, sport), dans l'ordre, séries d'approche, réglage et fusion.
+// Échauffements : choisis d'après la séance (muscles, sport), dans l'ordre, séries d'approche, trois durées, réglage et fusion.
 import { build } from 'esbuild';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -151,6 +151,41 @@ for (const [name, p] of plans) {
   check(`plan ${name} : ${effort.length} séances, échauffement adapté à chacune`, effort.length > 2 && !missing.length, missing.map((d) => d.name).join(', '));
 }
 
+/* ---------- Trois durées ---------- */
+
+const quickBad = [];
+const orderBad = [];
+for (const t of k.TEMPLATES)
+  for (const def of t.program.sessions) {
+    if (def.type !== 'lifting' || !def.exercises.length) continue;
+    const [q, n, l] = k.WARM_LENGTHS.map((length) => warm(def, { length }));
+    const phases = new Set(q.moves.map((m) => m.phase));
+    if (q.length !== 'quick' || q.moves.length > 3 || q.min > 3 || phases.has('raise') || !phases.has('mobilise') || !ordered(q)) quickBad.push(`${t.id}/${def.name}`);
+    if (!(q.min < n.min && n.min <= l.min) || l.moves[0].phase !== 'raise' || !ordered(l) || new Set(keys(l)).size !== l.moves.length) orderBad.push(`${t.id}/${def.name} ${q.min}/${n.min}/${l.min}`);
+  }
+check('rapide : 3 mouvements au plus, 3 min au plus, sans cardio, mobilité d’abord', !quickBad.length, quickBad.join(', '));
+check('rapide < normal ≤ complet, le complet commence par le cardio', !orderBad.length, orderBad.join(', '));
+const legsQuick = warm(session('lifting', ['squat', 'bench', 'barbell-row']), { length: 'quick' });
+check('rapide : la zone du premier exercice (squat → jambes)', ['leg-swings', 'deep-squat', 'hip-hinge'].includes(keys(legsQuick)[0]) && !keys(legsQuick).includes('arm-circles'), keys(legsQuick).join(','));
+const benchQuick = warm(session('lifting', ['bench', 'squat']), { length: 'quick' });
+check('rapide : banc d’abord → épaules', ['arm-circles', 'shoulder-pass', 'thoracic-rotation'].includes(keys(benchQuick)[0]), keys(benchQuick).join(','));
+const longLegs = warm(session('lifting', ['squat', 'rdl', 'leg-curl']), { length: 'long' });
+check('complet : cardio plus long, gainage en plus', longLegs.moves[0].sec >= 300 && keys(longLegs).includes('dead-bug'), `${longLegs.moves[0].sec} s, ${keys(longLegs).join(',')}`);
+check('rapide : approche barre, 50 %, 80 %', JSON.stringify(k.warmupSets(100, 2.5, true, 'quick')) === JSON.stringify([{ w: 20, r: 8 }, { w: 50, r: 6 }, { w: 80, r: 3 }]), JSON.stringify(k.warmupSets(100, 2.5, true, 'quick')));
+check('rapide : charge légère, pas de barre vide', JSON.stringify(k.warmupSets(50, 2.5, true, 'quick')) === JSON.stringify([{ w: 25, r: 6 }, { w: 40, r: 3 }]), JSON.stringify(k.warmupSets(50, 2.5, true, 'quick')));
+const quickRamp = k.warmupFor(k.resolveSession(session('lifting', ['bench', 'barbell-row'])), { gym: k.DEFAULT_GYM, ramp: { key: 'bench', work: 100 }, length: 'quick' });
+check('rapide : les séries d’approche restent', quickRamp.ramp?.sets.length === 3 && !keys(quickRamp).includes('first-light'), JSON.stringify(quickRamp.ramp?.sets));
+for (const [name, p] of plans) {
+  const effort = p.sessions.filter((d) => d.type !== 'rest' && d.exercises.length);
+  const off = effort.filter((d) => {
+    const [q, n, l] = k.WARM_LENGTHS.map((length) => warm(d, { length }));
+    if (!q) return n !== null || l !== null;
+    return !(q.min <= n.min && n.min <= l.min) || q.min > 3 || q.moves.some((m) => m.sec > 60) || !ordered(q) || !ordered(l);
+  });
+  check(`plan ${name} : rapide en 3 min au plus, chronos d’une minute au plus, complet le plus long`, !off.length, off.map((d) => d.name).join(', '));
+}
+check('durées : noms et validation', k.WARM_LENGTHS.every((l) => k.LENGTH_NAMES[l] && k.isWarmLength(l)) && !k.isWarmLength('court') && k.DEFAULT_WARM_LENGTH === 'quick');
+
 /* ---------- Affichage ---------- */
 
 check('dose : 30 s, 2 min 30, 10 reps, 6 par côté', [k.fmtDose({ sec: 30 }), k.fmtDose({ sec: 150 }), k.fmtDose({ reps: 10 }), k.fmtDose({ reps: 6, side: true })].join('|') === '30 s|2 min 30|10 reps|6 par côté');
@@ -165,6 +200,13 @@ const d = (sets) => ({ sets, meals: [], habits: {}, mainDone: true });
 s.days['2026-11-09'] = d({ bench: [{ w: 80, r: 8, done: true }, { w: 80, r: 8, done: true }] });
 const dw = k.dayWarmup(s, today);
 check('jour : séries d’approche d’après l’historique', dw?.ramp?.key === 'bench' && dw.ramp.work >= 80, JSON.stringify(dw?.ramp));
+check('jour : rapide sans réglage', dw?.length === 'quick' && dw.ramp.sets.length === 3, dw?.length);
+s.settings.warmupLength = 'long';
+const dl = k.dayWarmup(s, today);
+check('jour : la durée choisie est suivie', dl?.length === 'long' && dl.min > dw.min && dl.ramp.sets.length === 4, `${dl?.length} ${dl?.min} min`);
+check('jour : une autre durée à côté, sans changer le réglage', k.dayWarmup(s, today, 'normal')?.length === 'normal' && s.settings.warmupLength === 'long');
+s.settings.warmupLength = 'trop long';
+check('jour : réglage inconnu → rapide', k.dayWarmup(s, today)?.length === 'quick');
 s.settings.warmup = false;
 check('réglage coupé : pas d’échauffement', k.dayWarmup(s, today) === null);
 

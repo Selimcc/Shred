@@ -13,6 +13,7 @@ import {
 } from '../../shared/program';
 import { type Athlete, DEFAULT_ATHLETE, DEFAULT_GYM, type Gym, type WeightGoal } from '../../shared/athlete';
 import type { MealPrep } from '../../shared/meals';
+import type { WarmLength } from '../../shared/warmup';
 import { DEFAULT_PROGRAM } from '../../shared/templates';
 import type { CatalogEntry, Discipline, ExerciseSlot, HabitDef, PlannedMeal, Program } from '../../shared/types';
 import { addDays, dayKey, mondayOf } from './date';
@@ -140,6 +141,8 @@ export interface Settings {
   season?: SeasonPref;
   /** Échauffement proposé avant chaque séance (oui par défaut). */
   warmup?: boolean;
+  /** Sa durée : rapide (par défaut), normal ou complet. */
+  warmupLength?: WarmLength;
   /**
    * Variété : les exercices d'isolation changent de variante à chaque bloc de 4 semaines (le premier commence le
    * lundi `since`), et un exercice de rattrapage s'ajoute quand un muscle prévu dans la semaine est resté de côté.

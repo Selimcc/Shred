@@ -9,7 +9,7 @@ import { exerciseFrames, exerciseInfo, videoUrl } from '../lib/exercise-info';
 import { adviseLoad, benchmarks, firstTimeText, loadFor, startingLoad } from '../lib/advisor';
 import { e1rm } from '../lib/strength';
 import { fmtKg, formatSets, HALF_SESSION, lastPerformance, nextTarget, ruleOf, sessionFor, setProgress, workoutOk } from '../lib/logic';
-import { type Form, getState, readDay, type SetLog, useApp } from '../lib/store';
+import { type Form, getState, readDay, setState, type SetLog, useApp } from '../lib/store';
 import { cancelRestPush, scheduleRestPush } from '../lib/restPush';
 import { formHint, isDeload } from '../lib/recovery';
 import { alternatives, BROKEN_DAYS, isBroken, SWAP_REASONS, type SwapReason } from '../lib/dynamic';
@@ -27,7 +27,8 @@ import { LiftChart } from '../components/Charts';
 import { StorySheet } from '../components/StorySheet';
 import { FocusMode } from '../components/FocusMode';
 import { isRecord, moment } from '../lib/moments';
-import { dayWarmup } from '../lib/warmupDay';
+import { dayWarmup, warmLengthOf } from '../lib/warmupDay';
+import { WARM_LENGTHS } from '../../shared/warmup';
 import { WarmupCard } from '../components/Warmup';
 import { ActivityRow, ActivitySheet } from '../components/ActivitySheet';
 import { loc, lower, tn, tr } from '../../shared/i18n';
@@ -251,7 +252,17 @@ export function Workout({ today, editProgram }: { today: string; editProgram: ()
         </div>
       )}
 
-      {warm && <WarmupCard today={today} warm={warm} status={day.warmup} started={prog.done > 0} onLaunch={() => setFocus('warmup')} />}
+      {warm && (
+        <WarmupCard
+          today={today}
+          warm={warm}
+          status={day.warmup}
+          started={prog.done > 0}
+          options={WARM_LENGTHS.map((length) => ({ length, min: length === warm.length ? warm.min : (dayWarmup(s, today, length)?.min ?? 0) }))}
+          onLength={(length) => setState((d) => void (d.settings.warmupLength = length))}
+          onLaunch={() => setFocus('warmup')}
+        />
+      )}
 
       <div className="stack">
         {session.exercises.map((ex) => (
@@ -792,7 +803,7 @@ function ExerciseInsights({ ex }: { ex: Exercise }) {
   if (!stats.sessions.length) return null;
   const shown = all ? stats.sessions.slice(0, 30) : stats.sessions.slice(0, 4);
   const plates = barbell && plateW ? platesFor(plateW) : null;
-  const warm = loaded && ex.kind === 'compound' && work ? warmupSets(work, ex.step ?? 2.5, barbell) : [];
+  const warm = loaded && ex.kind === 'compound' && work ? warmupSets(work, ex.step ?? 2.5, barbell, warmLengthOf(s)) : [];
   return (
     <div className="stack" style={{ marginTop: 18, gap: 14 }}>
       {loaded && stats.bestE1rm && (

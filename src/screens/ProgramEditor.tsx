@@ -34,6 +34,8 @@ import { addDays, dayKey, formatShort, mondayOf } from '../lib/date';
 import { blockOf, nextRotation, rotates, rotationFor } from '../lib/variety';
 import { exerciseName } from '../../shared/catalog';
 import { loc, lower, tn, tr } from '../../shared/i18n';
+import { LENGTH_NAMES, WARM_LENGTHS, type WarmLength } from '../../shared/warmup';
+import { warmLengthOf } from '../lib/warmupDay';
 
 const TYPE_NAMES: Record<SessionType, string> = { lifting: tr('Muscu'), cardio: tr('Cardio'), rest: tr('Repos') };
 const REST_OPTIONS = [0, 30, 45, 60, 75, 90, 120, 150, 180, 240];
@@ -228,12 +230,39 @@ export function ProgramEditor() {
         <div className="group">
           <Toggle
             title={tr('Échauffement')}
-            text={tr('5 à 10 minutes choisies d’après la séance du jour : muscles travaillés, sport, séries d’approche. Tu peux toujours le passer.')}
+            text={tr('Choisi d’après la séance du jour : muscles travaillés, sport, séries d’approche. Tu peux toujours le passer.')}
             on={s.settings.warmup !== false}
             onChange={(v) => setState((d) => void (d.settings.warmup = v))}
           />
+          {s.settings.warmup !== false && <WarmLengthRow />}
         </div>
       </section>
+    </div>
+  );
+}
+
+/** La durée d'échauffement par défaut ; elle se change aussi sur la carte, le jour même. */
+function WarmLengthRow() {
+  const s = useApp();
+  const length = warmLengthOf(s);
+  const text: Record<WarmLength, string> = {
+    quick: tr('L’essentiel en 2 à 3 minutes : un mouvement de mobilité, un d’activation, puis les séries d’approche ou les gammes.'),
+    normal: tr('4 à 9 minutes selon la séance : cardio léger avant la muscu, mobilité et activation de tout ce qui va travailler, puis les séries d’approche ou les gammes.'),
+    long: tr('Jusqu’à 15 minutes : cardio plus long et tous les mouvements utiles. Pour un jour lourd, un matin froid ou un corps raide.'),
+  };
+  return (
+    <div className="row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+      <div>
+        <div className="title">{tr('Durée')}</div>
+        <div className="small muted">{text[length]}</div>
+      </div>
+      <div className="seg" role="group" aria-label={tr('Durée de l’échauffement')}>
+        {WARM_LENGTHS.map((l) => (
+          <button key={l} type="button" className={length === l ? 'on' : ''} aria-pressed={length === l} onClick={() => setState((d) => void (d.settings.warmupLength = l))}>
+            {LENGTH_NAMES[l]}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

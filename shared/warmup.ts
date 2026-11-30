@@ -1,6 +1,11 @@
-// Échauffement avant la séance, choisi d'après ce qu'elle va faire travailler. Toujours court et dans le même ordre :
-// on monte la température, on mobilise les articulations qui vont servir, on réveille les muscles clés, puis on
-// prépare le premier gros effort (séries d'approche à la barre, gammes et accélérations en course).
+// Échauffement avant la séance, choisi d'après ce qu'elle va faire travailler. Toujours dans le même ordre : on monte
+// la température, on mobilise les articulations qui vont servir, on réveille les muscles clés, puis on prépare le
+// premier gros effort (séries d'approche à la barre, gammes et accélérations en course).
+// Trois durées. Rapide : l'essentiel en 2 à 3 minutes, un mouvement de mobilité et un d'activation pour la zone du
+// premier exercice, puis les séries d'approche, qui préparent le mieux la première série lourde (Ribeiro 2020 : il
+// faut monter près de la charge de travail, des séries légères seules ne suffisent pas). Normal : 4 à 9 minutes.
+// Complet : cardio plus long et tout ce qui sert la séance, pour un jour lourd ou un corps raide (un échauffement
+// général en plus des séries d'approche a donné 8 % de plus au 1RM de presse, Abad 2011).
 // Calculs purs et sans affichage : l'écran de séance, le mode séance et le connecteur Claude s'en servent.
 import { has, type Gym } from './athlete';
 import { catalogEntry, DISCIPLINE_NAMES, GROUP_NAMES } from './catalog';
@@ -10,6 +15,14 @@ import { lower, tr } from './i18n';
 /** Monter la température, mobiliser, activer, préparer le premier effort. */
 export type WarmPhase = 'raise' | 'mobilise' | 'activate' | 'prime';
 const PHASES: WarmPhase[] = ['raise', 'mobilise', 'activate', 'prime'];
+
+/** L'essentiel, l'échauffement habituel, ou le complet. */
+export type WarmLength = 'quick' | 'normal' | 'long';
+export const WARM_LENGTHS: WarmLength[] = ['quick', 'normal', 'long'];
+/** Sans choix, l'échauffement rapide : c'est celui qu'on fait vraiment. */
+export const DEFAULT_WARM_LENGTH: WarmLength = 'quick';
+export const LENGTH_NAMES: Record<WarmLength, string> = { quick: tr('Rapide'), normal: tr('Normal'), long: tr('Complet') };
+export const isWarmLength = (v: unknown): v is WarmLength => v === 'quick' || v === 'normal' || v === 'long';
 
 export interface WarmMove {
   key: string;
@@ -40,6 +53,7 @@ export interface Warmup {
   then?: string;
   /** Durée estimée des mouvements (les séries d'approche se font à la salle, avant la première série). */
   min: number;
+  length: WarmLength;
 }
 
 type Dose = Pick<WarmMove, 'sec' | 'reps' | 'side'>;
@@ -112,18 +126,26 @@ export function isBarbell(key: string, name: string): boolean {
 
 /**
  * Échauffement avant la première série lourde : barre vide puis paliers à 50, 70 et 85 %, de moins en moins de
- * reps pour arriver frais. Charges arrondies au pas de l'exercice.
+ * reps pour arriver frais. En rapide, deux paliers (50 et 80 %), la barre vide seulement au-delà de 60 kg : on
+ * monte quand même près de la charge de travail, c'est ce qui compte. Charges arrondies au pas de l'exercice.
  */
-export function warmupSets(work: number, step = 2.5, barbell = true): { w: number; r: number }[] {
+export function warmupSets(work: number, step = 2.5, barbell = true, length: WarmLength = 'normal'): { w: number; r: number }[] {
   if (!(work > 0)) return [];
   const round = (x: number) => Math.max(step, Math.round(x / step) * step);
   const out: { w: number; r: number }[] = [];
-  if (barbell && work > 30) out.push({ w: 20, r: 10 });
-  for (const [pct, r] of [
-    [0.5, 6],
-    [0.7, 4],
-    [0.85, 2],
-  ] as const) {
+  const quick = length === 'quick';
+  if (barbell && work > (quick ? 60 : 30)) out.push({ w: 20, r: quick ? 8 : 10 });
+  const steps: (readonly [number, number])[] = quick
+    ? [
+        [0.5, 6],
+        [0.8, 3],
+      ]
+    : [
+        [0.5, 6],
+        [0.7, 4],
+        [0.85, 2],
+      ];
+  for (const [pct, r] of steps) {
     const w = round(work * pct);
     if (w < work && (!out.length || w > out[out.length - 1].w)) out.push({ w, r });
   }
@@ -215,7 +237,7 @@ function focusOf(l: Load): string {
 type Machine = [Parameters<typeof has>[1], string];
 
 /** La machine pour monter la température : celle qui sert le plus la séance, parmi celles de la salle. */
-function raise(gym: Gym | undefined, up: number, low: number): WarmMove {
+function raise(gym: Gym | undefined, up: number, low: number, long = false): WarmMove {
   const lower = low > 0 && up * 2 <= low;
   const upper = up > 0;
   const bike: Machine = ['bike', tr('Vélo tranquille')];
@@ -223,7 +245,8 @@ function raise(gym: Gym | undefined, up: number, low: number): WarmMove {
   const tread: Machine = ['treadmill', tr('Tapis, marche rapide')];
   const order = lower || !upper ? [bike, rower, tread] : [rower, ['skierg', tr('SkiErg tranquille')] as Machine, bike, tread];
   const found = order.find(([e]) => has(gym, e));
-  return found ? move('easy-cardio', { name: found[1] }) : move('jumping-jacks');
+  if (found) return move('easy-cardio', { name: found[1], ...(long ? { sec: 300 } : {}) });
+  return move('jumping-jacks', long ? { sec: 120 } : {});
 }
 
 /** Combien de places pour le haut et pour le bas du corps : la moitié qui domine la séance en prend plus. */
@@ -234,13 +257,27 @@ function split(total: number, up: number, low: number): [number, number] {
   return up >= low ? [total - minor, minor] : [minor, total - minor];
 }
 
-function liftWarmup(exercises: Exercise[], l: Load, gym: Gym | undefined, ramp: WarmRamp | undefined): Omit<Warmup, 'min'> {
+/** Le premier exercice chargé travaille-t-il le bas du corps ? C'est lui que l'échauffement rapide prépare. */
+function lowerFirst(main: Exercise | undefined, custom: Record<string, CatalogEntry>): boolean | undefined {
+  if (!main) return undefined;
+  return SQUAT_KEYS.has(main.key) || HINGE_KEYS.has(main.key) || catalogEntry(main.key, custom)?.group === 'legs';
+}
+
+function liftWarmup(
+  exercises: Exercise[],
+  l: Load,
+  gym: Gym | undefined,
+  ramp: WarmRamp | undefined,
+  length: WarmLength,
+  custom: Record<string, CatalogEntry>,
+): Omit<Warmup, 'min' | 'length'> {
   const up = l.push + l.pull + l.neck;
   const low = l.squat + l.hinge + l.calves;
   const moves: WarmMove[] = [];
   // La séance commence par un bloc de cardio : il fait déjà monter la température.
   const first = exercises[0];
-  if (!(first && (first.kind === 'cardio' || first.discipline))) moves.push(raise(gym, up, low));
+  const cardioFirst = !!first && (first.kind === 'cardio' || !!first.discipline);
+  if (!cardioFirst && length !== 'quick') moves.push(raise(gym, up, low, length === 'long'));
 
   const pushFirst = l.overhead > 0 || l.push >= l.pull;
   const upMob = [move('arm-circles'), ...(pushFirst ? [move('shoulder-pass'), ...(l.pull ? [move('thoracic-rotation')] : [])] : [move('thoracic-rotation'), ...(l.push ? [move('shoulder-pass')] : [])])];
@@ -251,12 +288,24 @@ function liftWarmup(exercises: Exercise[], l: Load, gym: Gym | undefined, ramp: 
     ...(l.squat || l.hinge ? (squatFirst ? [squatMob, ...(l.hinge ? [move('hip-hinge')] : [])] : [move('hip-hinge'), ...(l.squat ? [squatMob] : [])]) : [move('ankle-rocks')]),
     move('worlds-greatest'),
   ];
-  if (!up && !low) moves.push(move('cat-camel'), move('worlds-greatest'));
-  else {
-    const [mu, ml] = split(up && low ? 4 : 3, up, low);
-    moves.push(...upMob.slice(0, mu), ...lowMob.slice(0, ml));
+  const main = firstLoaded(exercises);
+  // Rapide : la zone du premier exercice chargé (sinon celle qui travaille le plus), un mouvement de chaque.
+  const lowFirst = lowerFirst(main, custom) ?? low > up;
+  if (length === 'quick') {
+    if (!up && !low) moves.push(move('cat-camel'));
+    else moves.push(lowFirst && low ? lowMob[0] : up ? upMob[0] : lowMob[0]);
+  } else if (length === 'long') {
+    if (!up && !low) moves.push(move('cat-camel'), move('worlds-greatest'), move('inchworm'));
+    else moves.push(...(up ? upMob : []), ...(low ? lowMob : []));
+    if (l.neck) moves.push(move('neck-mobility'));
+  } else {
+    if (!up && !low) moves.push(move('cat-camel'), move('worlds-greatest'));
+    else {
+      const [mu, ml] = split(up && low ? 4 : 3, up, low);
+      moves.push(...upMob.slice(0, mu), ...lowMob.slice(0, ml));
+    }
+    if (l.neck) moves.push(move('neck-mobility'));
   }
-  if (l.neck) moves.push(move('neck-mobility'));
 
   const pullAct = l.bar && has(gym, 'pullup') ? move('scap-pullup') : has(gym, 'cables') ? move('face-pull-light') : move('ytw');
   const upAct = [
@@ -264,7 +313,13 @@ function liftWarmup(exercises: Exercise[], l: Load, gym: Gym | undefined, ramp: 
     ...(l.overhead && !l.pull ? [move('external-rotation')] : []),
   ];
   const lowAct = l.squat || l.hinge ? (squatFirst ? [move('bw-squat'), ...(l.hinge ? [move('glute-bridge')] : [])] : [move('glute-bridge'), ...(l.squat ? [move('bw-squat')] : [])]) : [move('calf-raise')];
-  if (!up && !low) moves.push(move('dead-bug'), move('bird-dog'));
+  if (length === 'quick') {
+    if (!up && !low) moves.push(move('dead-bug'));
+    else moves.push(lowFirst && low ? lowAct[0] : up ? upAct[0] : lowAct[0]);
+  } else if (length === 'long') {
+    if (!up && !low) moves.push(move('dead-bug'), move('bird-dog'));
+    else moves.push(...(up ? upAct : []), ...(low ? lowAct : []), move('dead-bug'));
+  } else if (!up && !low) moves.push(move('dead-bug'), move('bird-dog'));
   else {
     const [au, al] = split(up && low ? 3 : 2, up, low);
     moves.push(...upAct.slice(0, au), ...lowAct.slice(0, al));
@@ -272,15 +327,46 @@ function liftWarmup(exercises: Exercise[], l: Load, gym: Gym | undefined, ramp: 
   }
 
   // La première série lourde : séries d'approche si on connaît ta charge, sinon une série légère.
-  const main = firstLoaded(exercises);
   if (!ramp && main) moves.push(move('first-light', { name: tr('Série légère : {replace}', { replace: main.name.replace(/ \(.*\)$/, '') }) }));
   return { focus: focusOf(l), moves, ramp };
+}
+
+/** Ce que l'échauffement complet ajoute, selon le sport. */
+const EXTRA: Record<Discipline | 'hyrox' | 'cardio', WarmKey[]> = {
+  run: ['hip-circles', 'calf-raise', 'high-knees', 'butt-kicks'],
+  bike: ['hip-circles', 'ankle-rocks'],
+  swim: ['cat-camel', 'scap-pushup', 'external-rotation'],
+  row: ['thoracic-rotation', 'bw-squat'],
+  ski: ['thoracic-rotation', 'glute-bridge'],
+  combat: ['worlds-greatest', 'inchworm', 'scap-pushup', 'high-knees'],
+  walk: ['hip-circles', 'glute-bridge'],
+  hyrox: ['leg-swings', 'arm-circles', 'high-knees'],
+  cardio: ['ankle-rocks', 'glute-bridge'],
+};
+
+/**
+ * L'échauffement d'un sport d'endurance à la durée choisie. Rapide : une minute pour monter la température s'il y en
+ * a une, un mouvement de mobilité, un d'activation, et la préparation à l'effort pour une séance dure. Complet : la
+ * montée en température doublée et quelques mouvements de plus. La consigne de départ (« pars très doucement »)
+ * reste dans tous les cas : c'est elle qui fait l'essentiel en endurance.
+ */
+function fit(w: Omit<Warmup, 'min' | 'length'>, length: WarmLength, extra: WarmKey[]): Omit<Warmup, 'min' | 'length'> {
+  if (length === 'normal') return w;
+  if (length === 'quick') {
+    const pick = (p: WarmPhase) => w.moves.find((m) => m.phase === p);
+    const short = (m: WarmMove): WarmMove => (m.sec && m.sec > 60 ? { ...m, sec: 60 } : m);
+    const moves = [pick('raise'), pick('mobilise'), pick('activate'), ...w.moves.filter((m) => m.phase === 'prime')].filter((m): m is WarmMove => !!m).map(short);
+    return { ...w, moves };
+  }
+  const moves = w.moves.map((m) => (m.phase === 'raise' && m.sec ? { ...m, sec: Math.min(300, m.sec * 2) } : m));
+  for (const k of extra) if (!moves.some((m) => m.key === k)) moves.push(move(k));
+  return { ...w, moves };
 }
 
 const startsWith = (exercises: Exercise[], key: RegExp) => exercises.length > 0 && key.test(exercises[0].key);
 const intense = (exercises: Exercise[]) => exercises.some((x) => (x.zone ?? 0) >= 4);
 
-function enduranceWarmup(d: Discipline, exercises: Exercise[]): Omit<Warmup, 'min'> {
+function enduranceWarmup(d: Discipline, exercises: Exercise[]): Omit<Warmup, 'min' | 'length'> {
   const hard = intense(exercises);
   const focus = DISCIPLINE_NAMES[d];
   switch (d) {
@@ -334,7 +420,7 @@ function enduranceWarmup(d: Discipline, exercises: Exercise[]): Omit<Warmup, 'mi
   }
 }
 
-function hyroxWarmup(gym: Gym | undefined): Omit<Warmup, 'min'> {
+function hyroxWarmup(gym: Gym | undefined): Omit<Warmup, 'min' | 'length'> {
   return {
     focus: tr('Course et stations'),
     moves: [move('easy-jog', has(gym, 'rower') ? {} : { cue: tr('Plus lent que ton footing habituel.') }), move('worlds-greatest'), move('inchworm'), move('bw-squat'), move('scap-pushup'), move('glute-bridge')],
@@ -356,8 +442,9 @@ const CALM = new Set(['walk', 'mobility', 'transition']);
  */
 export function warmupFor(
   session: Pick<Session, 'type' | 'exercises'> & { name?: string },
-  opts: { gym?: Gym; custom?: Record<string, CatalogEntry>; ramp?: { key: string; work: number } } = {},
+  opts: { gym?: Gym; custom?: Record<string, CatalogEntry>; ramp?: { key: string; work: number }; length?: WarmLength } = {},
 ): Warmup | null {
+  const length = opts.length ?? 'normal';
   const exercises = session.exercises;
   if (session.type === 'rest' || !exercises.length || exercises.every((x) => CALM.has(x.key))) return null;
   // Récupération pure (tout en zone 1) : la séance elle-même fait office d'échauffement.
@@ -368,26 +455,27 @@ export function warmupFor(
   const lifts = exercises.filter((x) => x.kind !== 'cardio' && x.kind !== 'task' && !HYROX_KEYS.has(x.key)).length;
   const hyrox = exercises.filter((x) => HYROX_KEYS.has(x.key)).length;
 
-  let w: Omit<Warmup, 'min'>;
+  let w: Omit<Warmup, 'min' | 'length'>;
   const race = exercises.some((x) => x.key === 'race-day');
-  if (race && /hyrox/i.test(session.name ?? '')) w = { ...hyroxWarmup(opts.gym), then: tr('Sur place : 10 min de footing et de rameur faciles, 2 accélérations, puis chaque station à ton allure de course.') };
-  else if (hyrox >= 2 && hyrox >= lifts && !firstLoaded(exercises)) w = hyroxWarmup(opts.gym);
+  if (race && /hyrox/i.test(session.name ?? ''))
+    w = fit({ ...hyroxWarmup(opts.gym), then: tr('Sur place : 10 min de footing et de rameur faciles, 2 accélérations, puis chaque station à ton allure de course.') }, length, EXTRA.hyrox);
+  else if (hyrox >= 2 && hyrox >= lifts && !firstLoaded(exercises)) w = fit(hyroxWarmup(opts.gym), length, EXTRA.hyrox);
   else if (lifts >= 2 || (lifts === 1 && !mainDiscipline(exercises))) {
     const first = firstLoaded(exercises);
     let ramp: WarmRamp | undefined;
     if (first && opts.ramp?.key === first.key && opts.ramp.work > 0) {
-      const sets = warmupSets(opts.ramp.work, first.step ?? 2.5, isBarbell(first.key, catalogEntry(first.key, custom)?.name ?? first.name));
+      const sets = warmupSets(opts.ramp.work, first.step ?? 2.5, isBarbell(first.key, catalogEntry(first.key, custom)?.name ?? first.name), length);
       if (sets.length) ramp = { key: first.key, name: first.name.replace(/ \(.*\)$/, ''), work: opts.ramp.work, sets };
     }
-    w = liftWarmup(exercises, l, opts.gym, ramp);
+    w = liftWarmup(exercises, l, opts.gym, ramp, length, custom);
   } else {
     const d = mainDiscipline(exercises) ?? (race ? 'run' : null);
-    if (d) w = enduranceWarmup(d, exercises);
-    else if (exercises.some((x) => x.key === 'hyrox-sim')) w = hyroxWarmup(opts.gym);
-    else w = { focus: tr('Cardio'), moves: [move('leg-swings'), move('worlds-greatest'), move('arm-circles')], then: tr('Les 5 premières minutes plus lentes que le reste.') };
+    if (d) w = fit(enduranceWarmup(d, exercises), length, EXTRA[d]);
+    else if (exercises.some((x) => x.key === 'hyrox-sim')) w = fit(hyroxWarmup(opts.gym), length, EXTRA.hyrox);
+    else w = fit({ focus: tr('Cardio'), moves: [move('leg-swings'), move('worlds-greatest'), move('arm-circles')], then: tr('Les 5 premières minutes plus lentes que le reste.') }, length, EXTRA.cardio);
   }
-  // Toujours dans l'ordre : température, mobilité, activation, préparation.
-  const moves = [...w.moves].sort((a, b) => PHASES.indexOf(a.phase) - PHASES.indexOf(b.phase));
+  // Toujours dans l'ordre : température, mobilité, activation, préparation ; un mouvement une seule fois.
+  const moves = w.moves.filter((m, i) => w.moves.findIndex((x) => x.key === m.key) === i).sort((a, b) => PHASES.indexOf(a.phase) - PHASES.indexOf(b.phase));
   const sec = moves.reduce((n, m) => n + moveSeconds(m), 0);
-  return { ...w, moves, min: Math.max(2, Math.round(sec / 60)) };
+  return { ...w, moves, min: Math.max(2, Math.round(sec / 60)), length };
 }

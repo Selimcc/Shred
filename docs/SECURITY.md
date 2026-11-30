@@ -200,6 +200,12 @@ If a secret is ever pushed, deleting the commit is not enough: it has already be
 | Low | Searches kept in local storage (`shred:food-search`). | Product lists the member already saw, bounded to 40 searches of 12 products; re-checked with `cleanHit` when read. Nothing sensitive: no meal, no account data. |
 | Info | Basic food list. | Static data bundled with the app (Ciqual 2025, Licence Ouverte); no request, no code from elsewhere. |
 
+## Version 0.37
+
+| Severity | Finding | Fix |
+| --- | --- | --- |
+| Info | Warm-up length. | One new optional field in the encrypted backup (`settings.warmupLength`, one of three words; anything else reads as quick). Computed on the phone; the connector's `get_today` names the length for the member's own Claude. Nothing new reaches the server. |
+
 ## Accepted
 
 | Severity | Finding | Why |
