@@ -192,6 +192,14 @@ If a secret is ever pushed, deleting the commit is not enough: it has already be
 | Low | More Open Food Facts fields (quantity, units, package size). | Read by the same parser: the unit is only ever `ml` or absent, sizes are numbers clamped to 5,000 and to 750 for a whole pack; the app checks the server's answer again (`cleanHit`). |
 | Info | Photo analysis may answer in ml. | The tool schema allows `unit` in `g` or `ml`; anything else is dropped by `sanitizeMeal`. |
 
+## Version 0.36
+
+| Severity | Finding | Fix |
+| --- | --- | --- |
+| Low | The app now asks Search-a-licious directly when the Worker does not answer. | Same two fixed hosts as before (`search.openfoodfacts.org`, `world.openfoodfacts.org`), with a 6 s timeout; the query only carries the typed words and the language, nothing about the member, no cookie. The answer goes through the same parser as the server's (`toFoodHits`), and the CSP already allowed `https:` connections. |
+| Low | Searches kept in local storage (`shred:food-search`). | Product lists the member already saw, bounded to 40 searches of 12 products; re-checked with `cleanHit` when read. Nothing sensitive: no meal, no account data. |
+| Info | Basic food list. | Static data bundled with the app (Ciqual 2025, Licence Ouverte); no request, no code from elsewhere. |
+
 ## Accepted
 
 | Severity | Finding | Why |

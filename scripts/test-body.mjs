@@ -16,7 +16,7 @@ await build({
       export { morph, morphWeights } from './src/lib/body3d/morph';
       export { NEUTRAL, CHANNELS } from './src/lib/body3d/shape';
       export { amountOf, defaultPortion, measuresOf, unitOf } from './src/lib/portions';
-      export { searchGeneric } from './src/lib/genericFoods';
+      export { loadGenericFoods, searchGeneric } from './src/lib/genericFoods';
       export { offUnit, toFoodHit, cleanHit } from './shared/food';
     `,
     resolveDir: process.cwd(),
@@ -173,6 +173,7 @@ const big = k.morph(wt, { ...k.NEUTRAL, muscle: k.CHANNELS.map(() => 0.02) }, me
 check('muscles plus développés : épaules plus larges', width(big.positions, 1.3, 1.5) > width(flat.positions, 1.3, 1.5) + 0.005);
 
 /* Portions */
+await k.loadGenericFoods();
 const cafe = k.searchGeneric('café au lait')[0];
 check('café au lait : un aliment de base, en ml', cafe?.name === 'Café au lait' && k.unitOf(cafe) === 'ml', JSON.stringify(cafe));
 check(

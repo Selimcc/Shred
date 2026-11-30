@@ -8,9 +8,9 @@ import { Ring } from '../components/Ring';
 import { Bar, errorText, PhotoThumb, Sheet, toast } from '../components/ui';
 import { addMeal, addWater, parseDecimal, removeMeal, togglePlannedMeal } from '../lib/actions';
 import { type FoodHit, forGrams, recentFoods, searchFoods } from '../lib/foodSearch';
-import { amountOf, defaultPortion, fmtAmount, type Portion, unitOf } from '../lib/portions';
+import { amountOf, defaultPortion, fmtAmount, type Portion, portionText, unitOf } from '../lib/portions';
 import { PortionPicker } from '../components/PortionPicker';
-import { searchGeneric } from '../lib/genericFoods';
+import { genericReady, loadGenericFoods, searchGeneric } from '../lib/genericFoods';
 import { foodQuery } from '../../shared/food';
 import { api, type MealAnalysis } from '../lib/api';
 import { formatNumber } from '../lib/date';
@@ -50,6 +50,11 @@ export function Food({ today, openCoach, add, onAdd }: { today: string; openCoac
     setManual(add);
     onAdd?.();
   }, [add]);
+
+  // Les aliments de base se chargent dès l'écran Repas : prêts (et gardés hors ligne) avant la première recherche.
+  useEffect(() => {
+    void loadGenericFoods();
+  }, []);
 
   const takePhoto = (slot: MealSlot | null) => {
     photoSlot.current = slot;
@@ -622,8 +627,13 @@ function ManualSheet({ slot, today, onClose, onPhoto, onScan }: { slot: MealSlot
   const [retry, setRetry] = useState(0);
   const [pick, setPick] = useState<FoodHit | null>(null);
   const [portion, setPortion] = useState<Portion>({ measure: -1, qty: 100 });
+  const [ready, setReady] = useState(genericReady);
   const query = foodQuery(q);
-  const local = useMemo(() => searchGeneric(query), [query]);
+  const local = useMemo(() => (ready ? searchGeneric(query) : []), [query, ready]);
+
+  useEffect(() => {
+    if (!ready) void loadGenericFoods().then(() => setReady(genericReady()));
+  }, [ready]);
 
   // Produits du commerce : à partir de 3 lettres, une fois la frappe posée (Open Food Facts limite les recherches).
   useEffect(() => {
@@ -781,7 +791,7 @@ function ManualSheet({ slot, today, onClose, onPhoto, onScan }: { slot: MealSlot
             </div>
           )}
           <p className="small faint" style={{ margin: 0 }}>
-            {tr('Aliments de base : valeurs moyennes. Produits : Open Food Facts, base collaborative, vérifie l’étiquette en cas de doute.')}
+            {tr('Aliments de base : table Ciqual de l’Anses. Produits : Open Food Facts, base collaborative, vérifie l’étiquette en cas de doute.')}
           </p>
         </form>
       )}
@@ -807,7 +817,7 @@ function ManualSheet({ slot, today, onClose, onPhoto, onScan }: { slot: MealSlot
             disabled={!(g > 0 && g <= 5000)}
             onClick={() => {
               const m = forGrams(pick, g);
-              const label = `${pick.name}${pick.brand ? `, ${pick.brand}` : ''}`.slice(0, 66) + ` (${fmtAmount(g, unit)})`;
+              const label = `${pick.name}${pick.brand ? `, ${pick.brand}` : ''}`.slice(0, 60) + ` (${portionText(pick, portion)})`;
               addMeal(today, { slot, label, ...m, source: 'manual', items: [{ name: pick.name, grams: g, ...m, ...(unit === 'ml' ? { unit } : {}) }] });
               done(pick.name);
             }}

@@ -3,8 +3,8 @@
 import { type TouchEvent, useEffect, useRef, useState } from 'react';
 import { addMeal } from '../lib/actions';
 import { codeVariants, confirmer, scanRegion, sharpenBars, validBarcode } from '../lib/barcode';
-import { kcalPer100, offUnit, PACK_MAX, productBrand, productImage, productName } from '../../shared/food';
-import { amountOf, defaultPortion, fmtAmount, type Portion, unitOf } from '../lib/portions';
+import { fetchJson, kcalPer100, offFields, offUnit, PACK_MAX, productBrand, productImage, productName, salCodeUrl } from '../../shared/food';
+import { amountOf, defaultPortion, fmtAmount, type Portion, portionText, unitOf } from '../lib/portions';
 import { PortionPicker } from './PortionPicker';
 import { formatNumber } from '../lib/date';
 import type { MealSlot } from '../../shared/types';
@@ -48,30 +48,59 @@ function remember(p: Product) {
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() ? Number(v.replace(',', '.')) || 0 : 0);
 
-/** Cherche un produit par son code-barres : d'abord ceux déjà scannés, puis Open Food Facts. */
+/** Ce qu'une source répond : le produit, null s'il n'y est pas, 'down' si elle ne répond pas. */
+type Lookup = Product | null | 'down';
+
+/**
+ * Cherche un produit par son code-barres : d'abord ceux déjà scannés, puis l'API produit d'Open Food Facts, puis
+ * Search-a-licious quand l'API ne répond pas (limite de débit, panne). null : le produit n'y est pas ; une erreur :
+ * personne n'a répondu.
+ */
 export async function lookupProduct(ean: string): Promise<Product | null> {
   const variants = codeVariants(ean);
   const cached = readCache().find((p) => variants.includes(p.ean));
   if (cached) return cached;
   // Un UPC à 12 chiffres est souvent rangé avec un 0 devant chez Open Food Facts (et inversement).
-  for (const code of variants) {
-    const p = await fetchProduct(code);
-    if (p) return p;
+  for (const source of [fetchProduct, salProduct]) {
+    let answered = false;
+    for (const code of variants) {
+      const r = await source(code);
+      if (r === 'down') continue;
+      if (r) return r;
+      answered = true;
+    }
+    if (answered) return null;
   }
-  return null;
+  throw new Error('Open Food Facts down');
 }
 
 const clamp = (v: number, max: number) => Math.max(0, Math.min(v, max));
 
-async function fetchProduct(ean: string): Promise<Product | null> {
+async function fetchProduct(ean: string): Promise<Lookup> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(ean)}.json?fields=${offFields(lang()).join(',')}`, { signal: ctl.signal });
+    if (res.status === 404) return null;
+    if (!res.ok) return 'down';
+    const data = (await res.json()) as { status?: number; product?: Record<string, unknown> };
+    return data.product && data.status !== 0 ? toProduct(data.product, ean) : null;
+  } catch {
+    return 'down';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function salProduct(ean: string): Promise<Lookup> {
+  const data = (await fetchJson(fetch, salCodeUrl(ean, lang()), 6000)) as { hits?: unknown } | null;
+  if (!data || !Array.isArray(data.hits)) return 'down';
+  const p = data.hits.find((h) => String((h as Record<string, unknown>)?.code ?? '') === ean) as Record<string, unknown> | undefined;
+  return p ? toProduct(p, ean) : null;
+}
+
+function toProduct(p: Record<string, unknown>, ean: string): Product {
   const l = lang();
-  const fields = `code,product_name,product_name_${l},product_name_en,brands,nutriments,serving_quantity,serving_quantity_unit,serving_size,quantity,product_quantity,product_quantity_unit,image_front_small_url,image_small_url,images`;
-  const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(ean)}.json?fields=${fields}`);
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(tr('Open Food Facts {status}', { status: res.status }));
-  const data = (await res.json()) as { status?: number; product?: Record<string, unknown> };
-  const p = data.product;
-  if (!p || data.status === 0) return null;
   const n = (p.nutriments ?? {}) as Record<string, unknown>;
   const kcal = kcalPer100(n);
   const product: Product = {
@@ -292,7 +321,7 @@ function ScanCamera({ onCode, onFail }: { onCode: (code: string) => void; onFail
 }
 
 export function ScanSheet({ today, slot: initialSlot, onClose }: { today: string; slot: MealSlot; onClose: () => void }) {
-  const [status, setStatus] = useState<'camera' | 'looking' | 'found' | 'missing' | 'nocam' | 'manual'>('camera');
+  const [status, setStatus] = useState<'camera' | 'looking' | 'found' | 'missing' | 'down' | 'nocam' | 'manual'>('camera');
   const [product, setProduct] = useState<Product | null>(null);
   const [portion, setPortion] = useState<Portion>({ measure: -1, qty: 100 });
   const [slot, setSlot] = useState<MealSlot>(initialSlot);
@@ -317,8 +346,7 @@ export function ScanSheet({ today, slot: initialSlot, onClose }: { today: string
       setPortion(defaultPortion(p));
       setStatus('found');
     } catch {
-      toast(tr('Pas de réseau pour chercher le produit. Réessaie, ou note-le à la main.'), true);
-      setStatus('missing');
+      setStatus('down');
       setManual(ean);
     }
   };
@@ -331,7 +359,7 @@ export function ScanSheet({ today, slot: initialSlot, onClose }: { today: string
     if (!product || !m || g <= 0) return;
     addMeal(today, {
       slot,
-      label: `${product.name}${product.brand ? `, ${product.brand}` : ''} (${fmtAmount(g, unit)})`,
+      label: `${product.name}${product.brand ? `, ${product.brand}` : ''}`.slice(0, 60) + ` (${portionText(product, portion)})`,
       ...m,
       source: 'scan',
       items: [{ name: product.name, grams: g, ...m, ...(unit === 'ml' ? { unit } : {}) }],
@@ -358,14 +386,16 @@ export function ScanSheet({ today, slot: initialSlot, onClose }: { today: string
         </div>
       )}
 
-      {(status === 'nocam' || status === 'missing' || status === 'manual') && (
+      {(status === 'nocam' || status === 'missing' || status === 'down' || status === 'manual') && (
         <div className="stack" style={{ gap: 12 }}>
           <p className="muted" style={{ margin: 0 }}>
             {status === 'nocam'
               ? tr('La caméra n’est pas disponible. Autorise-la dans les réglages du navigateur, ou tape le code sous le code-barres.')
               : status === 'manual'
                 ? tr('Tape les chiffres écrits sous le code-barres (8, 12 ou 13).')
-                : tr('Le code {manual} est bien lu, mais ce produit n’est pas dans Open Food Facts. Note le repas à la main, ou ajoute le produit sur openfoodfacts.org.', { manual })}
+                : status === 'down'
+                  ? tr('Le code {manual} est bien lu, mais Open Food Facts ne répond pas pour l’instant. Réessaie dans un moment, ou cherche l’aliment par son nom.', { manual })
+                  : tr('Le code {manual} est bien lu, mais ce produit n’est pas dans Open Food Facts. Note le repas à la main, ou ajoute le produit sur openfoodfacts.org.', { manual })}
           </p>
           <form
             style={{ display: 'flex', gap: 8 }}
@@ -376,7 +406,7 @@ export function ScanSheet({ today, slot: initialSlot, onClose }: { today: string
           >
             <input className="input num" inputMode="numeric" placeholder="3017620422003" value={manual} onChange={(e) => setManual(e.target.value.replace(/\D/g, '').slice(0, 13))} aria-label={tr('Code-barres')} />
             <button className="btn primary" disabled={!validBarcode(manual)}>
-              {tr('Chercher')}
+              {status === 'down' ? tr('Réessayer') : tr('Chercher')}
             </button>
           </form>
           {[8, 12, 13].includes(manual.length) && !validBarcode(manual) && (

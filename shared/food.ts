@@ -7,6 +7,8 @@ export interface Measure {
   name: string;
   /** En grammes, ou en ml pour une boisson. */
   amount: number;
+  /** Le mot de la mesure (src/lib/portions.ts), pour l'accorder : « ½ pièce », « 2 tranches ». */
+  key?: string;
 }
 
 export interface FoodHit {
@@ -71,9 +73,20 @@ export function productName(p: Record<string, unknown>, lang: string): string {
   );
 }
 
-/** La marque principale : « Danone, Activia » ou [« Danone », « Activia »] donnent « Danone ». */
+/**
+ * La marque principale : « Danone, Activia » ou [« Danone », « Activia »] donnent « Danone ». Search-a-licious 2
+ * rend les marques comme Open Food Facts les range (« la-vache-qui-rit », « xx:ferrero ») : remises en mots.
+ */
 export function productBrand(p: Record<string, unknown>): string {
-  const b = Array.isArray(p.brands) ? text(p.brands[0]) : text(p.brands).split(',')[0];
+  let b = Array.isArray(p.brands) ? text(p.brands[0]) : text(p.brands).split(',')[0];
+  if (/^([a-z]{2}:)?[\p{Ll}\d-]+$/u.test(b)) {
+    b = b
+      .replace(/^[a-z]{2}:/, '')
+      .split('-')
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+  }
   return offText(b, 40);
 }
 
@@ -194,4 +207,142 @@ export function cleanHit(v: unknown): FoodHit | null {
 /** Requête nettoyée : espaces simples, 60 caractères au plus. */
 export function foodQuery(q: unknown): string {
   return offText(q, 60);
+}
+
+/* ---------- Les deux moteurs de recherche d'Open Food Facts ---------- */
+
+/** Les champs demandés à Open Food Facts (recherche et code-barres). */
+export const offFields = (lang: string) => [
+  'code',
+  'product_name',
+  `product_name_${lang}`,
+  'product_name_en',
+  'brands',
+  'nutriments',
+  'serving_quantity',
+  'serving_quantity_unit',
+  'serving_size',
+  'quantity',
+  'product_quantity',
+  'product_quantity_unit',
+  'image_front_small_url',
+  'image_small_url',
+];
+
+/**
+ * La recherche telle que Search-a-licious la lit (syntaxe Lucene) : sans ses caractères spéciaux ni ses opérateurs,
+ * en minuscules. « coca-cola », « steak 5/20 » ou une parenthèse seule lui faisaient répondre une erreur.
+ */
+export function luceneSafe(q: string): string {
+  return q
+    .toLowerCase()
+    .replace(/[+\-!(){}[\]^"~*?:\\/&|<>=]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Search-a-licious, le moteur récent d'Open Food Facts : rapide, sans limite de débit, ouvert aux navigateurs
+ * (CORS). La langue de l'app d'abord, l'anglais ensuite (bien des produits n'ont qu'un nom anglais).
+ */
+export function salUrl(q: string, lang: string): string {
+  const params = new URLSearchParams({
+    q: luceneSafe(q),
+    langs: lang === 'en' ? 'en' : `${lang},en`,
+    page_size: '30',
+    fields: offFields(lang).join(','),
+    boost_phrase: 'true',
+  });
+  return `https://search.openfoodfacts.org/search?${params}`;
+}
+
+/** Un produit par son code-barres dans Search-a-licious, quand l'API produit d'Open Food Facts ne répond pas. */
+export function salCodeUrl(code: string, lang: string): string {
+  const params = new URLSearchParams({ q: `code:${code.replace(/\D/g, '')}`, langs: lang, page_size: '1', fields: offFields(lang).join(',') });
+  return `https://search.openfoodfacts.org/search?${params}`;
+}
+
+/**
+ * L'ancienne recherche (cgi/search.pl), triée par nombre de scans. Open Food Facts la limite à 10 requêtes par
+ * seconde pour tout le monde à la fois : au-delà, elle répond 503 sans en-têtes CORS. Elle ne sert qu'en secours.
+ */
+export function legacyUrl(q: string, lang: string): string {
+  const params = new URLSearchParams({
+    search_terms: q,
+    search_simple: '1',
+    action: 'process',
+    json: '1',
+    page_size: '30',
+    lc: lang,
+    sort_by: 'unique_scans_n',
+    fields: offFields(lang).join(','),
+  });
+  return `https://world.openfoodfacts.org/cgi/search.pl?${params}`;
+}
+
+/** Une recherche : des produits, une liste vide (rien trouvé), ou null (pas de réponse utilisable). */
+export type Attempt = () => Promise<FoodHit[] | null>;
+
+/**
+ * Plusieurs moteurs pour une même recherche, en relais : le suivant part après `delay` ms sans réponse utile du
+ * précédent, ou tout de suite s'il échoue ou ne trouve rien. La première liste non vide gagne ; si tous répondent
+ * sans rien trouver, c'est une liste vide ; si aucun ne répond, null (une panne, pas un « rien trouvé »).
+ */
+export function firstUseful(attempts: Attempt[], delay: number): Promise<FoodHit[] | null> {
+  return new Promise((resolve) => {
+    let next = 0;
+    let running = 0;
+    let empty = false;
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const stop = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    };
+    const finish = (v: FoodHit[] | null) => {
+      if (done) return;
+      done = true;
+      stop();
+      resolve(v);
+    };
+    const launch = () => {
+      stop();
+      if (done || next >= attempts.length) return;
+      const run = attempts[next++];
+      running++;
+      run()
+        .catch(() => null)
+        .then((hits) => {
+          running--;
+          if (hits?.length) return finish(hits);
+          if (hits) empty = true;
+          if (next < attempts.length) launch();
+          else if (!running) finish(empty ? [] : null);
+        });
+      if (next < attempts.length) timer = setTimeout(launch, delay);
+    };
+    launch();
+  });
+}
+
+/** Une requête qui abandonne au bout de `ms` millisecondes ; null si elle échoue ou ne répond pas à temps. */
+export async function fetchJson(fetcher: typeof fetch, url: string, ms: number, headers?: Record<string, string>): Promise<unknown> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const res = await fetcher(url, { signal: ctl.signal, ...(headers ? { headers } : {}) });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Les produits d'une réponse de Search-a-licious (hits) ou de l'ancienne recherche (products), null sinon. */
+export function hitsOf(data: unknown, lang: string): FoodHit[] | null {
+  const r = record(data);
+  const list = Array.isArray(r?.hits) ? r.hits : Array.isArray(r?.products) ? r.products : null;
+  return list ? toFoodHits(list, lang) : null;
 }
